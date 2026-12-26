@@ -131,7 +131,8 @@ class ScrollBot(discord.Client):
             feats = self.store.find("feats", guild=guild)
             ending = datetime.datetime.fromtimestamp(now, ZoneInfo(paper["timezone"]))
             issue = newsroom.write_issue(news, letters, paper["name"], self.store.next_number(guild),
-                                         f"{ending:%A} {ending.day} {ending:%B %Y}", paper["boss"], self.next_boss(paper), edition, feats)
+                                         f"{ending:%A} {ending.day} {ending:%B %Y}", paper["boss"], self.next_boss(paper), edition, feats,
+                                         self.tracker.newcomers(guild))
             old = self.store.draft(guild)
             # A draft written today is this week's draft, so the timer won't write over an editor's changes
             self.store.drafted_on(guild, ending.date().isoformat())
@@ -545,7 +546,13 @@ class Commands(app_commands.Group):
         await interaction.response.defer(ephemeral=True)
         await self.bot.tracker.before_draft(interaction.guild_id)
         await self.bot.draft(paper)
-        await say(interaction, f"The draft is in <#{paper['editor_channel']}>.")
+        note = f"The draft is in <#{paper['editor_channel']}>."
+        links = self.store.links(interaction.guild_id)
+        if links and not self.store.fresh_news(interaction.guild_id, time.time() - OLDEST_NEWS):
+            note += (f"\n\nI checked {len(links)} linked character{'s' * (len(links) != 1)}, and there's no XP or kills to print yet. "
+                     "If Wise Old Man wasn't already tracking someone, their count starts when they link. The game only shares new "
+                     "numbers after you log out, so play a little, log out and run this again.")
+        await say(interaction, note)
 
     @app_commands.command(description="See the boss of the week and how everyone is doing so far")
     async def week(self, interaction):

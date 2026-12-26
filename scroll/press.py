@@ -346,6 +346,8 @@ def _front_page(issue):
     blocks = [_story(story, COLUMN, BLUE if i % 2 else RED) for i, story in enumerate(stories[1:])]
     if issue["awards"]:
         blocks.append(_entries("Honours of the Week", [(f"{a['title']}: {a['who']}", a["text"], None) for a in issue["awards"]], RED))
+    if issue.get("newcomers"):
+        blocks.append(_entries("New to the Scroll", [(n["title"], n["text"], None) for n in issue["newcomers"]], BLUE))
     if issue["briefs"]:
         blocks.append(_entries("Tidings of the Clan", [(None, b, None) for b in issue["briefs"]], BLUE))
     for kind, heading, color in (("quote", "Heard in the Hall", BLUE), ("letter", "Letters to the Scribe", RED),
@@ -430,4 +432,5 @@ def _describe_front(issue):
     bits = [f"{issue['paper']}, number {issue['number']}, week ending {issue['week_ending']}."]
     bits += [f"{s['headline']}. {s['text']}" for s in issue["stories"]]
     bits += [f"{a['title']}: {a['who']}. {a['text']}" for a in issue["awards"]] + issue["briefs"]
+    bits += [f"New to the scroll: {n['title']}. {n['text']}" for n in issue.get("newcomers", [])]
     return bits + [f"{l['kind'].title()} from {l['author']}: {l['text']}" for l in issue["letters"]]

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS news (
 CREATE TABLE IF NOT EXISTS tracked (
     member TEXT PRIMARY KEY REFERENCES members ON DELETE CASCADE, player INTEGER NOT NULL, totals TEXT NOT NULL,
     synced INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS introduced (member TEXT PRIMARY KEY REFERENCES members ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS letters (
     id INTEGER PRIMARY KEY AUTOINCREMENT, guild INTEGER NOT NULL, user INTEGER NOT NULL, author TEXT NOT NULL,
@@ -198,6 +199,11 @@ class Store:
         rows = self._all("SELECT tracked.*, members.rsn, members.guild, members.user FROM tracked"
                          " JOIN members ON members.id = tracked.member WHERE members.guild = ?", guild)
         return [{**row, "totals": json.loads(row["totals"])} for row in rows]
+
+    def not_introduced(self, guild):
+        done = {row["member"] for row in self._all("SELECT member FROM introduced")}
+        found = [link for link in self.links(guild) if link["member"] not in done]
+        return sorted(found, key=lambda link: (self.member(link["member"])["joined"], link["rsn"].lower()))
 
     def tracking(self, member):
         row = self._one("SELECT tracked.*, members.rsn, members.guild, members.user FROM tracked"
@@ -426,6 +432,9 @@ class Store:
                                (now, draft["id"])).rowcount
         if done:
             self.db.execute("DELETE FROM feats WHERE guild = ? AND id <= ?", (draft["guild"], draft["content"].get("last_feat", 0)))
+            for member in draft["content"].get("introduces", []):
+                if self.member(member):
+                    self.db.execute("INSERT OR IGNORE INTO introduced VALUES (?)", (member,))
             self.db.execute("UPDATE papers SET boss = ?, next_boss = NULL WHERE guild = ?",
                             (draft["content"]["next_boss"], draft["guild"]))
             self.db.execute("DELETE FROM letters WHERE guild = ? AND id <= ?", (draft["guild"], draft["last_letter"]))

@@ -16,6 +16,7 @@ MAX_AWARDS = 5
 TOP = 5
 MAX_DROPS = 10
 MAX_PLAYERS = 10
+MAX_NEWCOMERS = 6
 STORY_DROP = 1_000_000
 PER_PLAYER = 2
 SAME_MOMENT = 10 * 60
@@ -89,8 +90,8 @@ def and_list(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def write_issue(news, letters, paper, number, week_ending, boss, next_boss, edition=0, feats=()):
-    """news, letters and feats come from the store. Raise edition to get different wording."""
+def write_issue(news, letters, paper, number, week_ending, boss, next_boss, edition=0, feats=(), newcomers=()):
+    """news, letters and feats come from the store, and newcomers from the tracker. Raise edition to get different wording."""
     dice = random.Random(f"{paper}/{number}/{edition}")
     ranked, count = [], Counter()
     for moment in sorted(_moments(news), key=lambda m: -m["score"]):
@@ -118,6 +119,15 @@ def write_issue(news, letters, paper, number, week_ending, boss, next_boss, edit
     others.sort(key=lambda who: (-len(deeds[who]), who.lower()))
     briefs = [f"{who} {and_list([deed for _, deed in deeds[who]])}." for who in others[:MAX_BRIEFS]]
 
+    newcomers = list(newcomers)[:MAX_NEWCOMERS]
+    if newcomers and not stories:
+        # With nothing else to tell yet, the news is that they joined
+        names = [n["who"] for n in newcomers]
+        few = len(names) <= 3
+        stories = [{"headline": f"{and_list(names)} {'joins' if len(names) == 1 else 'join'} the scroll" if few
+                    else f"{len(names)} adventurers join the scroll",
+                    "text": "Their deeds are written down from now on.", "figure": ""}]
+
     kills = sum(n["amount"] for n in news if n["kind"] == "kills")
     deaths = sum(n["amount"] for n in news if n["kind"] == "deaths")
     loot = sum(n["value"] for n in news if n["kind"] == "drop")
@@ -129,6 +139,8 @@ def write_issue(news, letters, paper, number, week_ending, boss, next_boss, edit
         "paper": paper, "number": number, "week_ending": week_ending, "edition": edition,
         "stories": [{"headline": s["headline"], "text": s["text"], "figure": s["figure"]} for s in stories],
         "briefs": briefs,
+        "newcomers": [{"title": n["who"], "text": n["text"]} for n in newcomers if n["text"]],
+        "introduces": [n["member"] for n in newcomers],
         "awards": ([{key: feat[key] for key in ("title", "who", "text")} for feat in feats] + _awards(news))[:MAX_AWARDS],
         "last_feat": max([0] + [feat["id"] for feat in feats]),
         "boss": boss, "next_boss": next_boss,
@@ -364,6 +376,7 @@ def parts(issue):
     """Every part of the front page an editor can change, as (key, label). Discord shows up to 25."""
     listed = [(f"stories:{i}", ("Lead: " if i == 0 else "Story: ") + s["headline"]) for i, s in enumerate(issue["stories"])]
     listed += [(f"briefs:{i}", "Tidings: " + b) for i, b in enumerate(issue["briefs"])]
+    listed += [(f"newcomers:{i}", f"New: {n['title']}") for i, n in enumerate(issue.get("newcomers", []))]
     listed += [(f"awards:{i}", f"Award: {a['title']}, {a['who']}") for i, a in enumerate(issue["awards"])]
     listed += [(f"letters:{i}", f"{l['kind'].title()}: {l['text']}") for i, l in enumerate(issue["letters"])]
     return listed
@@ -375,7 +388,7 @@ def board_parts(issue):
 
 def _find(issue, key):
     section, index = key.split(":")
-    if section not in ("stories", "briefs", "awards", "letters", "boards") or not 0 <= int(index) < len(issue[section]):
+    if section not in ("stories", "briefs", "newcomers", "awards", "letters", "boards") or not 0 <= int(index) < len(issue.get(section, [])):
         raise KeyError(key)
     return section, int(index)
 
@@ -405,7 +418,7 @@ def wording(issue, key):
         return None, part
     if section == "boards":
         return part["title"], None
-    return {"stories": part.get("headline"), "awards": part.get("title"), "letters": None}[section], part["text"]
+    return {"stories": part.get("headline"), "awards": part.get("title"), "newcomers": part.get("title"), "letters": None}[section], part["text"]
 
 
 def reword(issue, key, title, text):
@@ -419,5 +432,5 @@ def reword(issue, key, title, text):
     part["text"] = text
     if section == "stories":
         part["headline"] = title
-    elif section == "awards":
+    elif section in ("awards", "newcomers"):
         part["title"] = title

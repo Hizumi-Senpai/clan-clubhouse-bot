@@ -11,6 +11,7 @@ import urllib.parse
 import aiohttp
 
 from . import clan
+from .newsroom import and_list
 from .wire import News, plain
 
 log = logging.getLogger("scroll.wiseoldman")
@@ -27,6 +28,7 @@ RETRY = 30 * 60
 LEAST_LEVEL = 50  # Lower levels go by too fast to be news
 RANKED_AT = 5  # Bosses only show on the hiscores from this many kills
 WEEK_AGO = 6 * 24 * 3600
+FRESH = 5 * 60  # A draft looks again at anyone checked longer ago than this
 
 SKILLS = {("runecrafting" if skill == "Runecraft" else skill.lower()): skill for skill in clan.SKILLS}
 BOSSES = {
@@ -62,12 +64,15 @@ def level(xp):
 
 
 def totals(player):
-    """A player's XP and kill counts, as {"xp": {skill: n}, "kills": {boss: n}}. Unranked ones are left out."""
+    """A player's XP and kill counts, as {"xp": {skill: n}, "kills": {boss: n}}, and their total level if it's known.
+
+    Unranked ones are left out."""
     data = (player.get("latestSnapshot") or {}).get("data") or {}
     return {
         "xp": {SKILLS[key]: int(s["experience"]) for key, s in (data.get("skills") or {}).items()
                if key in SKILLS and int(s.get("experience", -1)) >= 0},
         "kills": {boss_name(key): int(b["kills"]) for key, b in (data.get("bosses") or {}).items() if int(b.get("kills", -1)) > 0},
+        "level": max(0, int(((data.get("skills") or {}).get("overall") or {}).get("level") or 0)),
     }
 
 
@@ -92,8 +97,26 @@ def change(before, now, at):
 
 def best(before, now):
     """Keeps the highest of each, so a gap in the hiscores is never counted as a gain later."""
-    return {part: {**before[part], **{name: max(n, before[part].get(name, n)) for name, n in now[part].items()}}
-            for part in ("xp", "kills")}
+    found = {part: {**before[part], **{name: max(n, before[part].get(name, n)) for name, n in now[part].items()}}
+             for part in ("xp", "kills")}
+    return {**found, "level": max(before.get("level", 0), now.get("level", 0))}
+
+
+def introduction(totals):
+    """What a new member has done so far, in a line or two."""
+    masters = sorted(skill for skill, xp in totals["xp"].items() if level(xp) >= 99)
+    lines = [f"Total level {totals['level']:,}."] if totals.get("level") else []
+    if len(masters) > 3:
+        lines.append(f"Master of {len(masters)} skills.")
+    elif masters:
+        lines.append(f"Master of {and_list(masters)}.")
+    elif totals["xp"]:
+        skill, xp = max(totals["xp"].items(), key=lambda pair: (pair[1], pair[0]))
+        lines.append(f"Strongest in {skill}, at level {level(xp)}.")
+    if totals["kills"]:
+        boss, kills = max(totals["kills"].items(), key=lambda pair: (pair[1], pair[0]))
+        lines.append(f"Has faced {boss} {kills:,} times.")
+    return " ".join(lines)
 
 
 def week_before(gained, now):
@@ -238,9 +261,16 @@ class Tracker:
         for link in self.due(guild, int(now or time.time()))[:A_FEW]:
             await self.refresh(link, now)
 
+    def newcomers(self, guild):
+        """Linked characters no issue has introduced yet, oldest first."""
+        return [{"member": link["member"], "who": link["rsn"], "text": introduction(link["totals"])}
+                for link in self.store.not_introduced(guild)]
+
     async def before_draft(self, guild, now=None):
         """Refreshes the characters that have waited longest, without keeping anyone waiting long."""
         clock = int(now or time.time())
-        waiting = sorted((l for l in self.store.links(guild) if l["synced"] < clock - 3600), key=lambda l: l["synced"])
+        if clock < self.quiet_until:
+            return
+        waiting = sorted((l for l in self.store.links(guild) if max(l["synced"], l["tried"]) < clock - FRESH), key=lambda l: l["synced"])
         for link in waiting[:A_FEW]:
             await self.refresh(link, now)

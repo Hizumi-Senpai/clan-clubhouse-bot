@@ -7,10 +7,10 @@ from scroll.store import NameTaken, Store
 GUILD, NOW, HOUR = 1, 1_800_000_000, 3600
 
 
-def player(xp=None, kills=None, id=7, name="Keida"):
+def player(xp=None, kills=None, id=7, name="Keida", total=-1):
     """An answer in the shape Wise Old Man really gives, with 0 or -1 for what isn't ranked."""
     return {"id": id, "displayName": name, "latestSnapshot": {"data": {
-        "skills": {"overall": {"experience": 1}, "attack": {"experience": 0}, "hunter": {"experience": -1},
+        "skills": {"overall": {"experience": 1, "level": total}, "attack": {"experience": 0}, "hunter": {"experience": -1},
                    **{k: {"experience": v} for k, v in (xp or {}).items()}},
         "bosses": {"zulrah": {"kills": 0}, "nex": {"kills": -1}, **{k: {"kills": v} for k, v in (kills or {}).items()}}}}}
 
@@ -247,6 +247,51 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(["Keida", "110", ""], issue["boards"][0]["groups"][0][1][0])
         # It can't see drops, so it shouldn't tease anyone about having none
         self.assertNotIn("The Luckless", [a["title"] for a in issue["awards"]])
+
+    def issue(self):
+        return newsroom.write_issue(self.store.fresh_news(GUILD, 0), [], "The Scroll", 1, "Today", "Giant Mole", "Vorkath",
+                                    newcomers=self.tracker.newcomers(GUILD))
+
+    def test_new_members_fill_a_first_scroll_before_they_have_any_news(self):
+        self.site.now = player({"fishing": 13_100_000, "cooking": 5_000_000}, {"vorkath": 466, "zulrah": 30}, total=1842)
+        self.link()
+        self.site.now = player({"cooking": 5_000_000}, id=8, name="Friend")
+        self.link("Friend", 6)
+        issue = self.issue()
+        self.assertEqual("Friend and Keida join the scroll", issue["stories"][0]["headline"])
+        self.assertEqual({"Keida": "Total level 1,842. Master of Fishing. Has faced Vorkath 466 times.",
+                          "Friend": "Strongest in Cooking, at level 89."}, {n["title"]: n["text"] for n in issue["newcomers"]})
+
+    def test_everyone_is_introduced_once(self):
+        self.site.now = player({"fishing": 1000})
+        self.link()
+        self.store.save_paper(GUILD, name="S", news_channel=1, editor_channel=2, event_channel=3, editor_role=4, day=6, hour=18,
+                              timezone="UTC", boss="Zulrah")
+        issue = self.issue()
+        self.store.save_draft(GUILD, issue, [], [])
+        self.assertEqual(1, len(self.tracker.newcomers(GUILD)))
+        self.store.publish(self.store.draft(GUILD), NOW)
+        self.assertEqual([], self.tracker.newcomers(GUILD))
+        self.assertEqual([], self.issue()["newcomers"])
+
+    def test_a_draft_looks_again_after_a_few_minutes(self):
+        self.site.now = player({"fishing": 1000})
+        self.link()
+        self.site.now = player({"fishing": 5000}, total=50)
+        self.run_it(self.tracker.before_draft(GUILD, NOW + 60))
+        self.assertEqual([], self.news())
+        self.run_it(self.tracker.before_draft(GUILD, NOW + 600))
+        self.assertEqual([4000], [n["amount"] for n in self.news("xp")])
+        self.assertIn("Total level 50.", self.tracker.newcomers(GUILD)[0]["text"])
+
+    def test_an_introduction_can_be_changed_or_cut(self):
+        self.site.now = player({"fishing": 1000})
+        self.link()
+        issue = self.issue()
+        newsroom.reword(issue, "newcomers:0", "Keida the Bold", "Hello.")
+        self.assertEqual(("Keida the Bold", "Hello."), newsroom.wording(issue, "newcomers:0"))
+        newsroom.cut(issue, "newcomers:0")
+        self.assertEqual([], issue["newcomers"])
 
     def test_an_editor_can_write_the_lead(self):
         issue = newsroom.write_issue([], [], "The Scroll", 1, "Today", "Giant Mole", "Vorkath")

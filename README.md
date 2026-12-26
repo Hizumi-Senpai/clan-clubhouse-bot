@@ -25,7 +25,7 @@ site that tracks the hiscores. Nothing needs installing, and the last week count
 
 - Only linked characters are ever looked up. Editors see who linked what, and can remove a name that isn't theirs.
 - Numbers change when a player logs out. The bot checks every 6 hours, every 2 hours during an event, and right before and
-  after one, so earlier kills don't count.
+  after one, so earlier kills don't count. `/zw draft` checks again too.
 - It can't see drops, pets, collection logs, quests, diaries or combat tasks. Those need the plugin.
 - Whatever a member's plugin already shares isn't counted again.
 
@@ -44,6 +44,7 @@ nothing to copy or paste. Members without the plugin can still vote, suggest, do
 
 Every line comes from something a member did or said. The scribe's wording may be grand, but it never makes up a
 quote, a feeling or an event. Everyone who shared news that week is named, as far as they fit. Editors can also write a lead story of their own.
+The first issue after someone links a character introduces them, with their total level, best skills and favourite boss.
 
 To print something said in Discord, right-click the message, then **Apps** and **Add to the scroll**. Your own
 words go straight to the editors. Anyone else is asked by direct message first, and nothing is printed unless they
