@@ -510,23 +510,56 @@ class Commands(app_commands.Group):
 
     @app_commands.command(description="Admins: set up the scroll, or change its settings")
     @app_commands.describe(
-        scroll="Where the weekly scroll is published", events="Where polls, events and bounties go",
-        editors="A private channel for drafts, donations and claims", editor_role="Who can edit, publish and run events",
+        scroll="Where the weekly scroll is published. Leave empty and I'll make one",
+        events="Where polls, events and bounties go. Leave empty and I'll make one",
+        editors="A private channel for drafts, donations and claims. Leave empty and I'll make one",
+        editor_role="Who can edit, publish and run events. Leave empty and I'll make one",
         name="What the scroll is called", day="When the draft is written", hour="Hour of the day, 0 to 23",
         timezone="For example America/Chicago")
     @app_commands.choices(day=[app_commands.Choice(name=name, value=i) for i, name in enumerate(DAYS)])
-    async def setup(self, interaction, scroll: discord.TextChannel, events: discord.TextChannel, editors: discord.TextChannel,
-                    editor_role: discord.Role, name: app_commands.Range[str, 3, 40] = SCROLL,
-                    day: int = 6, hour: app_commands.Range[int, 0, 23] = 18, timezone: str = "America/Chicago"):
+    async def setup(self, interaction, scroll: discord.TextChannel | None = None, events: discord.TextChannel | None = None,
+                    editors: discord.TextChannel | None = None, editor_role: discord.Role | None = None,
+                    name: app_commands.Range[str, 3, 40] | None = None, day: int | None = None,
+                    hour: app_commands.Range[int, 0, 23] | None = None, timezone: str | None = None):
         if not interaction.permissions.manage_guild:
             await say(interaction, "You need the Manage Server permission for that.")
             return
-        name = press.printable(name)
-        problem = self.setup_problem(interaction.guild, name, scroll, events, editors, editor_role, timezone)
+        await interaction.response.defer(ephemeral=True)
+        # Anything left empty stays as it was
+        server, old = interaction.guild, self.store.paper(interaction.guild_id)
+        if old:
+            scroll = scroll or server.get_channel(old["news_channel"])
+            events = events or server.get_channel(old["event_channel"])
+            editors = editors or server.get_channel(old["editor_channel"])
+            editor_role = editor_role or server.get_role(old["editor_role"])
+        name = press.printable(name or (old["name"] if old else SCROLL))
+        day = day if day is not None else old["day"] if old else 6
+        hour = hour if hour is not None else old["hour"] if old else 18
+        timezone = timezone or (old["timezone"] if old else "America/Chicago")
+        problem = self.settings_problem(server, name, timezone)
         if problem:
             await say(interaction, problem)
             return
-        guild, new = interaction.guild_id, self.store.paper(interaction.guild_id) is None
+        made = []
+        if not (scroll and events and editors and editor_role):
+            can = server.me.guild_permissions
+            if not (can.manage_channels and can.manage_roles):
+                await say(interaction, "Pick all three channels and the editors' role, or give me the Manage Channels and Manage "
+                                       "Roles permissions and I'll make them for you.")
+                return
+            try:
+                scroll, events, editors, editor_role = await self.make_missing(
+                    interaction, made, scroll, events, editors, editor_role)
+            except discord.HTTPException as error:
+                await self.undo(made)
+                await say(interaction, f"Discord wouldn't let me make the channels: {error.text}")
+                return
+        problem = self.channel_problem(server, scroll, events, editors, editor_role)
+        if problem:
+            await self.undo(made)
+            await say(interaction, problem)
+            return
+        guild, new = interaction.guild_id, old is None
         settings = dict(name=name, news_channel=scroll.id, editor_channel=editors.id, event_channel=events.id,
                         editor_role=editor_role.id, day=day, hour=hour, timezone=timezone)
         self.store.save_paper(guild, **settings, **({"boss": bosses.turn(guild, 1)} if new else {}))
@@ -538,16 +571,54 @@ class Commands(app_commands.Group):
         await say(interaction, (
             f"All set. Drafts arrive in {editors.mention} on {DAYS[day]}s at {hour}:00 ({timezone}), and nothing is published in "
             f"{scroll.mention} until an editor approves it.\nThis week's boss is **{paper['boss']}**. The event poll opens on "
-            f"{DAYS[paper['poll_day']]}s in {events.mention}. Change that with /{COMMAND} event schedule.\nMembers can run /{COMMAND} join."))
+            f"{DAYS[paper['poll_day']]}s in {events.mention}. Change that with /{COMMAND} event schedule.\nMembers can run /{COMMAND} join."
+            + (f"\n\nI made {', '.join(thing.mention for thing in made)}. You can take away my Manage Channels and Manage Roles "
+               "permissions now, since I only needed them for this." if made else "")), allowed_mentions=discord.AllowedMentions.none())
 
     @staticmethod
-    def setup_problem(guild, name, scroll, events, editors, editor_role, timezone):
+    async def make_missing(interaction, made, scroll, events, editors, editor_role):
+        """Makes whichever channels and role weren't picked. Each one is added to made, so it can be undone."""
+        server, everyone, me = interaction.guild, interaction.guild.default_role, interaction.guild.me
+        see = discord.PermissionOverwrite(view_channel=True, send_messages=True, attach_files=True, read_message_history=True)
+        if not editor_role:
+            editor_role = await server.create_role(name="Scribe", mentionable=False, reason="Set up the clan scroll")
+            made.append(editor_role)
+            await interaction.user.add_roles(editor_role, reason="Set up the clan scroll")
+        if not scroll:
+            scroll = await server.create_text_channel("clan-scroll", topic="The clan's weekly scroll", overwrites={
+                everyone: discord.PermissionOverwrite(send_messages=False), me: see})
+            made.append(scroll)
+        if not events:
+            events = await server.create_text_channel("clan-events", topic="Polls, events and bounties", overwrites={me: see})
+            made.append(events)
+        if not editors:
+            editors = await server.create_text_channel("scroll-desk", topic="Drafts, donations and claims, for editors only", overwrites={
+                everyone: discord.PermissionOverwrite(view_channel=False), editor_role: see, me: see})
+            made.append(editors)
+        return scroll, events, editors, editor_role
+
+    @staticmethod
+    async def undo(made):
+        for thing in reversed(made):
+            try:
+                await thing.delete(reason="Setup didn't finish")
+            except discord.HTTPException:
+                log.warning("Couldn't remove %s after setup failed", thing.name)
+
+    @staticmethod
+    def settings_problem(guild, name, timezone):
         try:
             ZoneInfo(timezone)
         except (ZoneInfoNotFoundError, ValueError):
             return "I don't know that timezone. Try something like America/Chicago."
         if not name:
             return "Please use plain letters and numbers in the name."
+        if not (guild.me.guild_permissions.create_events and guild.me.guild_permissions.manage_events):
+            return "I need the Create Events and Manage Events permissions."
+        return None
+
+    @staticmethod
+    def channel_problem(guild, scroll, events, editors, editor_role):
         if editors.id in (scroll.id, events.id):
             return "The editors need a channel of their own."
         if editor_role.is_default():
@@ -560,8 +631,6 @@ class Commands(app_commands.Group):
                 return f"I need to be able to view, post, attach files and read history in {channel.mention}."
         if not events.permissions_for(guild.me).send_polls:
             return f"I need the Create Polls permission in {events.mention}."
-        if not (guild.me.guild_permissions.create_events and guild.me.guild_permissions.manage_events):
-            return "I need the Create Events and Manage Events permissions."
         return None
 
 

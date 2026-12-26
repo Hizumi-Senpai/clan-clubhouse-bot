@@ -23,3 +23,8 @@ jobs:
               print([command.name for command in app.tree.walk_commands()])
           asyncio.run(check())
           CHECK
+      - name: The Docker image builds and starts
+        run: |
+          docker build -t clan-scroll .
+          docker run --rm clan-scroll 2>&1 | tee said.txt || true
+          grep -q "Set DISCORD_TOKEN" said.txt

@@ -55,29 +55,40 @@ Only news shared through the plugin counts, so a leaderboard shows who shared th
 
 ## Setting it up
 
-**1. Make the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an
-application. Copy the token from its **Bot** page and the client secret from its **OAuth2** page. Keep both private.
+You need a server that runs Docker, such as Unraid. Members can only join from the plugin once the bot has a web address,
+but you can try everything in Discord without one.
 
-**2. Give it a web address.** In Cloudflare, create a tunnel and copy its token. Add a public hostname, such as
-`clan.your-domain.com`, that points to `http://scroll:8080`. Another tunnel or proxy with https works too.
+**1. Make the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications?new_application=true),
+create an application. On its **Bot** page, reset and copy the token. On its **OAuth2** page, do the same for the client
+secret. Keep both private.
 
-**3. Finish the Discord side.** On the **OAuth2** page, add the redirect `https://clan.your-domain.com/callback`. Then make
-an invite link with the `bot` and `applications.commands` scopes and these permissions: View Channels, Send Messages,
-Attach Files, Read Message History, Create Polls, Create Events and Manage Events.
-
-**4. Run it.**
+**2. Install it.** In your server's terminal:
 
 ```sh
-cp .env.example .env    # then fill in your clan and the four private values
-mkdir -p data && sudo chown 99:100 data
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/Hizumi-Senpai/clan-clubhouse-bot/main/install.sh -o /tmp/clan.sh
+bash /tmp/clan.sh
 ```
 
-On Unraid, point the volume in `docker-compose.yml` at `/mnt/user/appdata/clan-scroll`. Open
-`https://clan.your-domain.com/health` to check that it answers `ok`.
+It asks for your clan's name, a command and the private values, then builds and starts the bot. On Unraid everything is
+kept in `/mnt/user/appdata/clan-scroll`. Run it again to update the bot or change an answer.
 
-**5. Set up the channels.** Make three: one for the scroll, one for events and bounties, and a private one for the
-editors. Give the bot access to all three, then run `/zw setup`.
+**3. Invite it.** Use the link the installer prints, then run `/zw setup` in Discord and leave every box empty. The bot
+makes a channel for the scroll, one for events, a private one for the editors, and a Scribe role for whoever may edit.
+After that you can take away its Manage Channels and Manage Roles permissions.
+
+Would you rather use your own channels? Untick those two permissions when you invite the bot, and pick the channels and
+role in `/zw setup`. The others are needed: View Channels, Send Messages, Attach Files, Read Message History, Create
+Polls, Create Events and Manage Events.
+
+**4. Give it a web address.** Run the installer again with your address. It prints the redirect to add in Discord and
+where to point the address. For a [Cloudflare tunnel](https://dash.cloudflare.com/?to=/:account/tunnels), give it the
+tunnel's token too. Any other tunnel or proxy with https works as well.
+
+**5. Check it.** Open `/health` at your address. It should say `ok`.
+
+There is also a `docker-compose.yml` if you prefer Compose. Copy `.env.example` to `.env` and fill it in, run
+`mkdir -p data && sudo chown 99:100 data`, then `docker compose up -d --build`. There, point the tunnel at
+`http://scroll:8080`.
 
 **6. Point the plugin at it.** Members put your web address under **Clan server** in the plugin's settings. To save them
 that step, have your clan added to `KnownClans.java` in the plugin, and it will recognize them by itself.
@@ -105,7 +116,7 @@ your members' data.
 | | `/zw bounty new`, `/zw bounty close` | Post or close a bounty |
 | | `/zw draft`, `/zw boss` | Write a fresh draft, or choose the next boss |
 | | `/zw remove` | Remove a character and its news |
-| Admins | `/zw setup` | Choose channels, editors and the weekly time |
+| Admins | `/zw setup` | Make or choose the channels, editors and weekly time |
 
 ## What it keeps
 
