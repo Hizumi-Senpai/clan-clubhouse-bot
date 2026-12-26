@@ -1,0 +1,26 @@
+services:
+  scroll:
+    build: .
+    container_name: clan-scroll
+    restart: unless-stopped
+    environment:
+      CLAN_NAME: ${CLAN_NAME}
+      COMMAND: ${COMMAND}
+      MOTTO: ${MOTTO}
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
+      PUBLIC_URL: ${PUBLIC_URL}
+    volumes:
+      # On Unraid, use /mnt/user/appdata/clan-scroll:/data
+      - ./data:/data
+
+  # Gives the clan server a web address without opening any ports or showing your home address
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: clan-tunnel
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - scroll
