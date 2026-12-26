@@ -1,8 +1,8 @@
 # Clan Clubhouse bot
 
 Runs an Old School RuneScape clan's week in Discord: event polls, reminders, scores, bounties, prize pools and a weekly
-scroll of news. Members join in through the [Clan Clubhouse](https://github.com/Hizumi-Senpai/clan-clubhouse)
-RuneLite plugin, and choose exactly what they share.
+scroll of news. Members join in by linking a character from [Wise Old Man](https://wiseoldman.net), or through the
+[Clan Clubhouse](https://github.com/Hizumi-Senpai/clan-clubhouse) RuneLite plugin, and choose exactly what they share.
 
 | Front page | Roll of Honour |
 | --- | --- |
@@ -14,13 +14,22 @@ RuneLite plugin, and choose exactly what they share.
    suggested, past favourites and one wildcard.
 2. **Event.** The winner becomes a Discord event. Reminders go out an hour before and at the start, with an extra one
    in the game chat box 15 minutes before. Events staff make by hand get reminders too.
-3. **Scores.** The plugin counts kills and XP, and the bot posts results and who is owed what.
+3. **Scores.** Kills and XP come from the plugin or Wise Old Man, and the bot posts results and who is owed what.
 4. **Scroll.** On Sundays the bot writes a draft in the editors' channel. Editors can cut, reword or reorder anything,
    then press **Publish**. The next boss of the week begins.
 
 ## Joining
 
-A member presses **Join** in the plugin, signs in with Discord in their browser and ticks what they'd like. There is
+**Quickest:** `/zw link` with a character's name. Their XP, levels and boss kills then come from Wise Old Man, a public
+site that tracks the hiscores. Nothing needs installing, and the last week counts if the site already knew them.
+
+- Only linked characters are ever looked up. Editors see who linked what, and can remove a name that isn't theirs.
+- Numbers change when a player logs out. The bot checks every 6 hours, every 2 hours during an event, and right before and
+  after one, so earlier kills don't count.
+- It can't see drops, pets, collection logs, quests, diaries or combat tasks. Those need the plugin.
+- Whatever a member's plugin already shares isn't counted again.
+
+**With the plugin:** a member presses **Join**, signs in with Discord in their browser and ticks what they'd like. There is
 nothing to copy or paste. Members without the plugin can still vote, suggest, donate and write to the scroll.
 
 ## Bounties and prize pools
@@ -34,7 +43,7 @@ nothing to copy or paste. Members without the plugin can still vote, suggest, do
 ## What gets printed
 
 Every line comes from something a member did or said. The scribe's wording may be grand, but it never makes up a
-quote, a feeling or an event. Everyone who shared news that week is named, as far as they fit.
+quote, a feeling or an event. Everyone who shared news that week is named, as far as they fit. Editors can also write a lead story of their own.
 
 To print something said in Discord, right-click the message, then **Apps** and **Add to the scroll**. Your own
 words go straight to the editors. Anyone else is asked by direct message first, and nothing is printed unless they
@@ -106,7 +115,8 @@ your members' data.
 
 | Who | Command | What it does |
 | --- | --- | --- |
-| Everyone | `/zw join` | How to join in |
+| Everyone | `/zw link` | Share XP and boss kills through Wise Old Man |
+| | `/zw join` | How to join in |
 | | `/zw week` | The boss, scores, events and bounties so far |
 | | `/zw suggest` | Suggest an event for the next poll |
 | | `/zw donate` | Offer gp for the next event's prize pool |
@@ -121,7 +131,7 @@ your members' data.
 ## What it keeps
 
 One SQLite file holds members' Discord IDs and character names, their news, letters and quotes, plus events, bounties,
-pledges and past issues. Connection keys are stored only as fingerprints, so a copy of the file can't be used to pose as
+pledges and past issues. For linked characters it also holds their latest XP and kill counts. Connection keys are stored only as fingerprints, so a copy of the file can't be used to pose as
 anyone. News older than 30 days is deleted each time an issue is published. Issues already posted stay in Discord until
 someone deletes them.
 

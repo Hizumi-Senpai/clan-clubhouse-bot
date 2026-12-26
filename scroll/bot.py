@@ -12,15 +12,16 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
-from . import bosses, clan, newsroom, organiser, press, web, wire
+from . import bosses, clan, newsroom, organiser, press, web, wire, wiseoldman
 from .clan import DAYS
 from .clan_details import COMMAND, SCROLL
-from .store import Store
+from .store import NameTaken, Store
 
 log = logging.getLogger("scroll")
 OLDEST_NEWS = 14 * 24 * 3600
 MAX_LETTERS = 3
 MAX_WORDS = 280
+MAX_CHARACTERS = 5
 QUIET = discord.AllowedMentions.none()
 
 
@@ -29,8 +30,10 @@ class ScrollBot(discord.Client):
         intents = discord.Intents(guilds=True, guild_scheduled_events=True)
         super().__init__(intents=intents, allowed_mentions=QUIET)
         self.store = store
+        self.site_runner = None
         self.tree = app_commands.CommandTree(self)
         self.organiser = organiser.Organiser(self)
+        self.tracker = wiseoldman.Tracker(store, self.organiser.check_bounties)
         commands = Commands(self)
         commands.add_command(organiser.EventCommands(self.organiser))
         commands.add_command(organiser.BountyCommands(self.organiser))
@@ -48,6 +51,7 @@ class ScrollBot(discord.Client):
         await self.tree.sync()
         await self.open_site()
         self.weekly.start()
+        self.follow.start()
 
     async def on_ready(self):
         log.info("Signed in as %s", self.user)
@@ -169,10 +173,21 @@ class ScrollBot(discord.Client):
             if now.weekday() == paper["day"] and now.hour >= paper["hour"] and paper["last_draft_day"] != today:
                 self.store.drafted_on(paper["guild"], today)
                 try:
+                    await self.tracker.before_draft(paper["guild"])
                     await self.draft(paper)
                 except Exception:
                     log.exception("Could not write the weekly draft for %s", paper["name"])
 
+    @tasks.loop(minutes=1)
+    async def follow(self):
+        """Kept apart from the weekly clock, because asking Wise Old Man takes a while."""
+        for paper in self.store.papers():
+            try:
+                await self.tracker.tick(paper["guild"])
+            except Exception:
+                log.exception("Could not refresh characters for %s", paper["name"])
+
+    @follow.before_loop
     @weekly.before_loop
     async def before_weekly(self):
         await self.wait_until_ready()
@@ -272,6 +287,36 @@ class DraftView(discord.ui.View):
         await interaction.response.defer()
         edition = self.bot.store.draft(interaction.guild_id)["content"]["edition"] + 1
         await self.bot.draft(self.bot.store.paper(interaction.guild_id), edition)
+
+    @discord.ui.button(label="Write the lead story", style=discord.ButtonStyle.secondary, custom_id="scroll:write")
+    async def write(self, interaction, button):
+        await interaction.response.send_modal(StoryForm(self.bot, interaction.message))
+
+
+class StoryForm(discord.ui.Modal, title="Write the lead story"):
+    """For news only an editor knows, like a welcome to the first issue."""
+
+    def __init__(self, bot, message):
+        super().__init__()
+        self.bot, self.message = bot, message
+        self.headline = discord.ui.TextInput(label="Headline", max_length=100, placeholder="The first scroll is here")
+        self.body = discord.ui.TextInput(label="Story", max_length=500, style=discord.TextStyle.paragraph)
+        self.add_item(self.headline)
+        self.add_item(self.body)
+
+    async def on_submit(self, interaction):
+        headline, text = press.printable(self.headline.value).strip(), press.printable(self.body.value).strip()
+        if not headline or not text:
+            await say(interaction, "The printing press can only manage letters, numbers and punctuation.")
+            return
+        await interaction.response.defer()
+        async with self.bot.desk:
+            draft = self.bot.store.draft(interaction.guild_id)
+            if draft is None or draft["message"] != self.message.id or not self.bot.is_editor(interaction):
+                await say(interaction, "This draft is out of date, so I couldn't add your story.")
+                return
+            newsroom.write_story(draft["content"], headline, text)
+            await self.bot.refresh(draft, draft["content"], self.message)
 
 
 class AskView(discord.ui.View):
@@ -376,18 +421,64 @@ class Commands(app_commands.Group):
             return paper
         return None
 
-    @app_commands.command(description="How to join in from RuneLite")
+    @app_commands.command(description="Share your XP and boss kills through Wise Old Man, a public tracking site. No plugin needed")
+    @app_commands.describe(name="Your character's name")
+    async def link(self, interaction, name: app_commands.Range[str, 1, 12]):
+        paper = await self.paper(interaction)
+        if paper is None:
+            return
+        name = " ".join(name.replace("_", " ").split())
+        mine = self.store.characters(interaction.guild_id, interaction.user.id)
+        if not wire.valid_character(name):
+            await say(interaction, "That doesn't look like a RuneScape name.")
+            return
+        if len(mine) >= MAX_CHARACTERS and all(wire.same_name(m["rsn"]) != wire.same_name(name) for m in mine):
+            await say(interaction, f"You can have up to {MAX_CHARACTERS} characters.")
+            return
+        if self.store.is_linked(interaction.guild_id, name):
+            await say(interaction, "That character is already linked.")
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            shown, news = await self.bot.tracker.link(interaction.guild_id, interaction.user.id, name)
+        except wiseoldman.NotLinked as error:
+            await say(interaction, str(error))
+            return
+        except wiseoldman.Unavailable:
+            await say(interaction, "Wise Old Man isn't answering at the moment. Please try again in a few minutes.")
+            return
+        except NameTaken:
+            await say(interaction, "Someone else here has already added that character. If it's yours, ask an editor to remove it.")
+            return
+        xp, kills = (sum(n.amount for n in news if n.kind == kind) for kind in ("xp", "kills"))
+        week = (f"Your last week so far: {newsroom.short(xp)} XP and {kills:,} boss kill{'s' * (kills != 1)}." if xp or kills
+                else "I'll count your XP and boss kills from now on.")
+        safe = discord.utils.escape_markdown(shown)
+        await say(interaction, (
+            f"Linked **{safe}**. {week}\nYour numbers update when you log out, and I check a few times a day. "
+            f"Run /{COMMAND} leave to stop and delete them."))
+        desk = self.bot.get_channel(paper["editor_channel"])
+        if desk:
+            try:
+                await desk.send(f"{interaction.user.mention} linked **{safe}** through Wise Old Man. If that isn't their character, "
+                                f"use /{COMMAND} remove.")
+            except discord.HTTPException:
+                log.warning("Could not tell the editors about a linked character")
+
+    @app_commands.command(description="How to join in, with or without RuneLite")
     async def join(self, interaction):
         paper = await self.paper(interaction)
         if paper is None:
             return
         names = [m["rsn"] for m in self.store.characters(interaction.guild_id, interaction.user.id)]
         await say(interaction, (
-            (f"You've joined as {', '.join(names)}. To add another character:\n" if names else "It takes about a minute:\n")
-            + "1. In RuneLite, install **Clan Clubhouse** from the Plugin Hub.\n"
+            (f"You've joined as {', '.join(names)}.\n\n" if names else "")
+            + f"**Quickest:** use **/{COMMAND} link** with your character's name. It shares your XP, levels and boss kills through Wise "
+              "Old Man, and needs no plugin.\n\n"
+            + ("**For drops, pets, quests and more:**\n1. In RuneLite, install **Clan Clubhouse** from the Plugin Hub.\n"
               "2. Log in to your character, open the Clubhouse panel and press **Join**.\n"
-              "3. Your browser opens. Sign in with Discord and pick what you'd like. That's it!\n\n"
-              f"No RuneLite? You can still vote, use **/{COMMAND} suggest**, donate, and send letters to the scroll."))
+              "3. Your browser opens. Sign in with Discord and pick what you'd like. That's it!\n\n" if self.bot.site_runner else "")
+            + f"You can also vote, use **/{COMMAND} suggest**, donate, and send letters to the scroll."))
 
     @app_commands.command(description="Suggest something for the next event poll")
     async def suggest(self, interaction, idea: app_commands.Range[str, 3, 55]):
@@ -452,6 +543,7 @@ class Commands(app_commands.Group):
         if paper is None:
             return
         await interaction.response.defer(ephemeral=True)
+        await self.bot.tracker.before_draft(interaction.guild_id)
         await self.bot.draft(paper)
         await say(interaction, f"The draft is in <#{paper['editor_channel']}>.")
 

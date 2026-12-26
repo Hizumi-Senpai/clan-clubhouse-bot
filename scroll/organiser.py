@@ -119,7 +119,8 @@ class Organiser:
         ends = starts + hours * 3600
         how = {"kills": f"Whoever gets the most {target} kills wins.", "xp": f"Whoever earns the most {target} XP wins."}.get(kind, "")
         if how:
-            how += " Clan Clubhouse counts it for you if you share it."
+            how += (f" It's counted for you if you share it in Clan Clubhouse or use /{COMMAND} link. If you linked, log out just "
+                    "before the start and right after the end, because the hiscores only update when you log out.")
         made = await guild.create_scheduled_event(
             name=title[:100], description=how or f"A {CLAN} event.", start_time=datetime.datetime.fromtimestamp(starts, datetime.UTC),
             end_time=datetime.datetime.fromtimestamp(ends, datetime.UTC), entity_type=discord.EntityType.external,

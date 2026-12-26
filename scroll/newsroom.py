@@ -259,7 +259,9 @@ def _awards(news):
         amount = n["value"] if n["kind"] == "drop" else n["amount"] if n["kind"] in ("kills", "deaths") else 1
         totals[n["kind"]][n["rsn"]] += amount
     # Kills with no big drop to show for them, as far as this paper has been told
-    dry = Counter({who: count for who, count in totals["kills"].items() if who not in totals["drop"]})
+    # Wise Old Man never sees drops, so its players can't be called unlucky
+    unseen = {n["rsn"] for n in news if n["kind"] == "kills" and n["source"] == "Wise Old Man"}
+    dry = Counter({who: count for who, count in totals["kills"].items() if who not in totals["drop"] and who not in unseen})
     trades = Counter()
     for who, _ in {(n["rsn"], n["name"]) for n in news if n["kind"] == "xp"}:
         trades[who] += 1
@@ -381,6 +383,11 @@ def _find(issue, key):
 def cut(issue, key):
     section, index = _find(issue, key)
     del issue[section][index]
+
+
+def write_story(issue, headline, text):
+    """Puts an editor's own story at the top."""
+    issue["stories"].insert(0, {"headline": headline, "text": text, "figure": ""})
 
 
 def make_lead(issue, key):

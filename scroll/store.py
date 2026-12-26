@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS news (
     id INTEGER PRIMARY KEY AUTOINCREMENT, guild INTEGER NOT NULL, member TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
     kind TEXT NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL,
     amount INTEGER NOT NULL, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tracked (
+    member TEXT PRIMARY KEY REFERENCES members ON DELETE CASCADE, player INTEGER NOT NULL, totals TEXT NOT NULL,
+    synced INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS letters (
     id INTEGER PRIMARY KEY AUTOINCREMENT, guild INTEGER NOT NULL, user INTEGER NOT NULL, author TEXT NOT NULL,
@@ -70,6 +73,7 @@ CREATE TABLE IF NOT EXISTS issues (
 KEEP = 30 * 24 * 3600
 JOIN_TIME = 10 * 60
 MAX_JOINS = 500
+LINKED = "linked:"  # Goes where a connection key would, for characters linked without the plugin
 
 
 class NameTaken(Exception):
@@ -153,7 +157,11 @@ class Store:
         token = secrets.token_urlsafe(32)
         existing = self._one("SELECT * FROM members WHERE guild = ? AND rsn_key = ?", join["guild"], same_name(join["rsn"]))
         if existing and existing["user"] != join["user"]:
-            raise NameTaken(join["rsn"])
+            if not existing["token"].startswith(LINKED):
+                raise NameTaken(join["rsn"])
+            # Being logged in to the character proves more than typing its name did
+            self.db.execute("DELETE FROM members WHERE id = ?", (existing["id"],))
+            existing = None
         if existing:
             self.db.execute("UPDATE members SET token = ?, rsn = ? WHERE id = ?", (fingerprint(token), join["rsn"], existing["id"]))
             member = existing["id"]
@@ -173,6 +181,61 @@ class Store:
             return "waiting", None
         self.db.execute("DELETE FROM joins WHERE id = ?", (join["id"],))
         return "joined", {**join, "choices": json.loads(join["choices"])}
+
+    def link(self, guild, user, rsn, player, totals, now):
+        """Adds a character by name, for Wise Old Man. Returns its id."""
+        existing = self._one("SELECT * FROM members WHERE guild = ? AND rsn_key = ?", guild, same_name(rsn))
+        if existing and existing["user"] != user:
+            raise NameTaken(rsn)
+        member = existing["id"] if existing else secrets.token_urlsafe(9)
+        if not existing:
+            self._add("members", id=member, guild=guild, user=user, rsn=rsn, rsn_key=same_name(rsn),
+                      token=LINKED + secrets.token_hex(32), joined=now)
+        self.db.execute("INSERT OR IGNORE INTO tracked VALUES (?, ?, ?, ?, 0)", (member, player, json.dumps(totals), now))
+        return member
+
+    def links(self, guild):
+        rows = self._all("SELECT tracked.*, members.rsn, members.guild, members.user FROM tracked"
+                         " JOIN members ON members.id = tracked.member WHERE members.guild = ?", guild)
+        return [{**row, "totals": json.loads(row["totals"])} for row in rows]
+
+    def tracking(self, member):
+        row = self._one("SELECT tracked.*, members.rsn, members.guild, members.user FROM tracked"
+                        " JOIN members ON members.id = tracked.member WHERE tracked.member = ?", member)
+        return {**row, "totals": json.loads(row["totals"])} if row else None
+
+    def is_linked(self, guild, rsn):
+        return bool(self._one("SELECT 1 FROM tracked JOIN members ON members.id = tracked.member"
+                              " WHERE members.guild = ? AND members.rsn_key = ?", guild, same_name(rsn)))
+
+    def tracked(self, member, player, totals, news, now):
+        """Files news from Wise Old Man and moves the totals along, both or neither."""
+        guild = self.member(member)["guild"]
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.db.executemany(
+                "INSERT INTO news (guild, member, kind, at, name, source, amount, value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(guild, member, n.kind, n.at, n.name, n.source, n.amount, n.value) for n in news])
+            self.db.execute("UPDATE tracked SET player = ?, totals = ?, synced = ? WHERE member = ?",
+                            (player, json.dumps(totals), now, member))
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def tried(self, member, now):
+        self.db.execute("UPDATE tracked SET tried = ? WHERE member = ?", (now, member))
+
+    def kinds_from_plugin(self, member, tracker):
+        """What a member's plugin has shared lately."""
+        return {row["kind"] for row in self._all("SELECT DISTINCT kind FROM news WHERE member = ? AND source != ?", member, tracker)}
+
+    def contests(self, guild, start, end):
+        """Events and bounties that were open at some point between two times."""
+        return [{"starts": row["starts"], "ends": row["ends"], "event": row["event"]} for row in self._all(
+            "SELECT starts, ends, 1 AS event FROM events WHERE guild = ? AND kind != 'other' AND state != 'cancelled'"
+            " AND starts <= ? AND ends >= ? UNION ALL SELECT starts, ends, 0 FROM bounties WHERE guild = ? AND kind != 'other'"
+            " AND state = 'open' AND starts <= ? AND ends >= ?", guild, end, start, guild, end, start)]
 
     def by_token(self, token):
         return self._one("SELECT * FROM members WHERE token = ?", fingerprint(token))
